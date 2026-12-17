@@ -77,10 +77,11 @@ export function setupSearch(app: HTMLElement, editor: HTMLTextAreaElement, histo
   }
 
   function open(replacing = false) {
-    if (panel.hidden) {
+    const selected = editor.value.slice(editor.selectionStart, editor.selectionEnd);
+    const canSeed = selected.length > 0 && !selected.includes("\n");
+    if (panel.hidden || (editor.ownerDocument.activeElement === editor && canSeed)) {
       reset();
-      const selected = editor.value.slice(anchor.start, anchor.end);
-      if (selected && !selected.includes("\n")) find.value = selected;
+      if (canSeed) find.value = selected;
       panel.hidden = false;
       if (find.value) move(false, true);
     }

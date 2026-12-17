@@ -302,6 +302,27 @@ describe("mountApp", () => {
     expect(find.value).toBe("Selected");
   });
 
+  it("reseeds an open search from the editor but preserves the query between fields", async () => {
+    const { editor, status } = await setupReplace("one two two", "one", "X");
+    const find = document.querySelector<HTMLInputElement>("[data-find-input]")!;
+    const shortcut = (altKey = false) => document.activeElement!.dispatchEvent(
+      new KeyboardEvent("keydown", { code: "KeyF", metaKey: true, altKey, bubbles: true }),
+    );
+    editor.focus();
+    editor.setSelectionRange(8, 11);
+    shortcut();
+    expect(find.value).toBe("two");
+    expect(status.textContent).toBe("2 of 2");
+
+    find.value = "tw.";
+    document.querySelector<HTMLInputElement>("[data-regex-toggle]")!.click();
+    shortcut(true);
+    expect(document.activeElement).toBe(document.querySelector("[data-replace-input]"));
+    shortcut();
+    expect(document.activeElement).toBe(find);
+    expect(find.value).toBe("tw.");
+  });
+
   it("finds, replaces, and closes the panel with keyboard controls", async () => {
     await mountApp(document, window);
 
