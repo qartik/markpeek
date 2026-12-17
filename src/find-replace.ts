@@ -50,18 +50,40 @@ function applyEdits(value: string, edits: Edit[], selection: Range) {
   return { value: chunks.join(""), start: map(selection.start), end: map(selection.end) };
 }
 
+function expandReplacement(template: string, match: RegExpExecArray): string {
+  // Without named groups, $<...> is ordinary text and may itself contain references.
+  const references = match.groups
+    ? /\$(?:[$&`']|\d{1,2}|<[^>]*>)/g
+    : /\$(?:[$&`']|\d{1,2})/g;
+  return template.replace(references, token => {
+    switch (token[1]) {
+      case "$": return "$";
+      case "&": return match[0];
+      case "`": return match.input.slice(0, match.index);
+      case "'": return match.input.slice(match.index + match[0].length);
+      case "<": return match.groups![token.slice(2, -1)] ?? "";
+    }
+
+    // $12 falls back to capture 1 followed by a literal 2 if capture 12 is absent.
+    const index = Number(token.slice(1));
+    if (index > 0 && index < match.length) return match[index] ?? "";
+    const first = Number(token[1]);
+    if (first > 0 && first < match.length) return (match[first] ?? "") + token.slice(2);
+    return token;
+  });
+}
+
 export function replaceMatches(
   value: string, query: string, replacement: string, regex: boolean,
   matches: Range[], selection: Range,
 ) {
-  // Sticky matching preserves lookbehind, captures and JS replacement references.
+  // Match against the original draft so lookarounds retain their context.
   const matcher = regex && replacement.includes("$") ? new RegExp(query, "y") : null;
   const edits = matches.map(({ start, end }) => {
     let text = replacement;
     if (matcher) {
       matcher.lastIndex = start;
-      const updated = value.replace(matcher, replacement);
-      text = updated.slice(start, updated.length - (value.length - end));
+      text = expandReplacement(replacement, matcher.exec(value)!);
     }
     return { start, end, text };
   });
