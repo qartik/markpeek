@@ -387,8 +387,8 @@ describe("mountApp", () => {
     replace.click();
     expect(editor.value).toBe("1 one one");
     expect([editor.selectionStart, editor.selectionEnd]).toEqual([2, 5]);
-    expect(document.activeElement).toBe(editor);
-    expect(status.textContent).toBe("Replaced one match. Next match found.");
+    expect(document.activeElement).toBe(document.querySelector("[data-find-input]"));
+    expect(status.textContent).toBe("1 of 2");
     replace.click();
     expect(editor.value).toBe("1 1 one");
     expect([editor.selectionStart, editor.selectionEnd]).toEqual([4, 7]);
@@ -396,14 +396,43 @@ describe("mountApp", () => {
     expect(editor.value).toBe("1 one one");
   });
 
-  it("replaces the active last match and wraps to the first", async () => {
+  it("keeps keyboard focus, counts matches and restores the final selection on redo", async () => {
+    const { editor, status } = await setupReplace("one one", "one", "X");
+    const key = (options: KeyboardEventInit) =>
+      document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, ...options }));
+    expect(status.textContent).toBe("1 of 2");
+    key({ key: "Enter", shiftKey: true });
+    expect(status.textContent).toBe("2 of 2");
+    key({ code: "KeyG", metaKey: true });
+    expect(editor.selectionStart).toBe(0);
+    key({ code: "KeyF", metaKey: true, altKey: true });
+    expect(document.activeElement).toBe(document.querySelector("[data-replace-input]"));
+    key({ key: "Enter" });
+    expect(editor.value).toBe("X one");
+    expect(document.activeElement).toBe(document.querySelector("[data-replace-input]"));
+    key({ key: "Escape" });
+    expect(document.activeElement).toBe(editor);
+    key({ key: "z", metaKey: true });
+    expect([editor.selectionStart, editor.selectionEnd]).toEqual([0, 3]);
+    key({ key: "z", metaKey: true, shiftKey: true });
+    expect([editor.selectionStart, editor.selectionEnd]).toEqual([2, 5]);
+  });
+
+  it("invalidates a match when the caret moves", async () => {
+    const { editor, replace } = await setupReplace("one one", "one", "X");
+    editor.setSelectionRange(4, 4);
+    replace.click();
+    expect(editor.value).toBe("one X");
+  });
+
+  it("replaces the active last match and waits for explicit navigation", async () => {
     const { editor, replace, status } = await setupReplace("one one", "one", "1");
     editor.setSelectionRange(4, 4);
     document.querySelector<HTMLButtonElement>("[data-find-next]")!.click();
     replace.click();
     expect(editor.value).toBe("one 1");
-    expect([editor.selectionStart, editor.selectionEnd]).toEqual([0, 3]);
-    expect(status.textContent).toBe("Replaced one match. Wrapped to the first match.");
+    expect([editor.selectionStart, editor.selectionEnd]).toEqual([5, 5]);
+    expect(status.textContent).toBe("End of draft. Use Next to wrap.");
   });
 
   it.each([
@@ -414,20 +443,24 @@ describe("mountApp", () => {
     ["captures", "a1 b2", "([a-z])(\\d)", "$2$1", true, "1a b2", 3, 5],
     ["zero-length insertion", "aa", "(?=a)", "x", true, "xaa", 2, 2],
     ["zero-length unchanged", "aa", "(?=a)", "", true, "aa", 1, 1],
-    ["EOF wrap", "a", "$", "x", true, "ax", 2, 2],
+    ["EOF insertion", "a", "$", "x", true, "ax", 2, 2],
   ])("advances correctly for %s replacements", async (_label, value, query, replacement, regex, expected, start, end) => {
     const { editor, replace } = await setupReplace(value, query, replacement, regex);
     replace.click();
     expect(editor.value).toBe(expected);
     expect([editor.selectionStart, editor.selectionEnd]).toEqual([start, end]);
-    expect(document.activeElement).toBe(editor);
+    expect(document.activeElement).toBe(document.querySelector("[data-find-input]"));
   });
 
   it("can select replacement text again after wrapping", async () => {
     const { editor, replace, status } = await setupReplace("one", "one", "one");
     replace.click();
+    expect([editor.selectionStart, editor.selectionEnd]).toEqual([3, 3]);
+    replace.click();
+    expect(editor.selectionStart).toBe(3);
+    document.querySelector<HTMLButtonElement>("[data-find-next]")!.click();
     expect([editor.selectionStart, editor.selectionEnd]).toEqual([0, 3]);
-    expect(status.textContent).toContain("Wrapped to the first match.");
+    expect(status.textContent).toBe("1 of 1");
   });
 
   it("leaves the cursor at the replacement end when no matches remain", async () => {
@@ -435,8 +468,8 @@ describe("mountApp", () => {
     replace.click();
     expect(editor.value).toBe("zero");
     expect([editor.selectionStart, editor.selectionEnd]).toEqual([4, 4]);
-    expect(document.activeElement).toBe(editor);
-    expect(status.textContent).toBe("Replaced one match. No matches remaining.");
+    expect(document.activeElement).toBe(document.querySelector("[data-find-input]"));
+    expect(status.textContent).toBe("No matches remaining.");
   });
 
   it.each([

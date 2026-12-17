@@ -59,13 +59,25 @@ Keyboard shortcuts include:
 | Code | `Mod+E` |
 | Quote | `Mod+Shift+9` |
 | Heading cycle | `Shift+Mod+H` |
-| Find | `Mod+F` |
-| Find and replace | `Mod+Option+F` |
+| Open find and replace | `Mod+F` |
+| Focus replacement | `Mod+Option+F` |
+| Next / previous match | `Mod+G` / `Mod+Shift+G` |
+| Next / previous in Find | `Enter` / `Shift+Enter` |
+| Replace and advance in Replace | `Enter` |
+| Close search | `Esc` |
 | Clean whitespace | `Mod+Option+W` |
 | Undo | `Mod+Z` |
 | Redo | `Shift+Mod+Z` or `Mod+Y` |
 
 `Mod` means Command on macOS and Control on Windows/Linux.
+
+Find highlights matches as you type. Navigation wraps in both directions.
+Replace stops at the end of the draft. Use Next to wrap explicitly.
+Replace All preserves the selection through edits and can be undone in one step.
+
+The editor uses locally bundled JetBrains Mono with ligatures disabled for
+aligned Markdown tables. Preview prose uses Source Sans 3. Font licenses
+are included in [public/licenses](public/licenses).
 
 ## Run Locally
 

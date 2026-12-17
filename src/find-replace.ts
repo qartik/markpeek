@@ -1,126 +1,80 @@
-export type FindMatch = {
-  start: number;
-  end: number;
-  wrapped: boolean;
-};
+export type Range = { start: number; end: number };
 
-export type FindResult =
-  | { ok: true; match: FindMatch | null }
-  | { ok: false; error: string };
-
-function regexFor(query: string): RegExp {
-  return new RegExp(query, "g");
-}
-
-export function findNext(
-  value: string,
-  query: string,
-  regex: boolean,
-  from = 0,
-): FindResult {
-  if (!query) {
-    return { ok: true, match: null };
-  }
-
-  const startAt = Math.max(from, 0);
-
-  if (!regex) {
-    const start = value.indexOf(query, startAt);
-    if (start !== -1) {
-      return { ok: true, match: { start, end: start + query.length, wrapped: false } };
+export function search(value: string, query: string, regex: boolean) {
+  if (!query) return { matches: [], error: "Enter text to find." };
+  const matches: Range[] = [];
+  if (regex) {
+    try {
+      for (const match of value.matchAll(new RegExp(query, "g"))) {
+        matches.push({ start: match.index!, end: match.index! + match[0].length });
+      }
+    } catch {
+      return { matches, error: "Invalid regular expression." };
     }
-
-    const wrappedStart = value.indexOf(query, 0);
-    return {
-      ok: true,
-      match:
-        wrappedStart === -1
-          ? null
-          : { start: wrappedStart, end: wrappedStart + query.length, wrapped: true },
-    };
+  } else {
+    let start = value.indexOf(query);
+    while (start !== -1) {
+      matches.push({ start, end: start + query.length });
+      start = value.indexOf(query, start + query.length);
+    }
   }
-
-  let matcher: RegExp;
-  try {
-    matcher = regexFor(query);
-  } catch {
-    return { ok: false, error: "Invalid regular expression." };
-  }
-
-  matcher.lastIndex = startAt;
-  let match = matcher.exec(value);
-  if (match) {
-    return {
-      ok: true,
-      match: { start: match.index, end: match.index + match[0].length, wrapped: false },
-    };
-  }
-
-  matcher.lastIndex = 0;
-  match = matcher.exec(value);
-  return {
-    ok: true,
-    match:
-      match && match.index < startAt
-        ? { start: match.index, end: match.index + match[0].length, wrapped: true }
-        : null,
-  };
+  return { matches, error: matches.length ? "" : "No matches found." };
 }
 
-export function replaceAll(
-  value: string,
-  query: string,
-  replacement: string,
-  regex: boolean,
-): { ok: true; value: string; count: number } | { ok: false; error: string } {
-  if (!query) {
-    return { ok: true, value, count: 0 };
-  }
-
-  if (!regex) {
-    const count = value.split(query).length - 1;
-    return {
-      ok: true,
-      value: value.replaceAll(query, () => replacement),
-      count,
-    };
-  }
-
-  let matcher: RegExp;
-  try {
-    matcher = regexFor(query);
-  } catch {
-    return { ok: false, error: "Invalid regular expression." };
-  }
-
-  const count = [...value.matchAll(matcher)].length;
-  matcher.lastIndex = 0;
-  return { ok: true, value: value.replace(matcher, replacement), count };
+export function navigate(matches: Range[], from: number, backwards = false) {
+  const next = matches.findIndex(match => match.start >= from);
+  const index = next < 0 ? matches.length : next;
+  return backwards ? (index || matches.length) - 1 : index % matches.length;
 }
 
-export function replaceMatch(
-  value: string,
-  query: string,
-  replacement: string,
-  regex: boolean,
-  match: FindMatch,
-): string {
-  if (!regex) {
-    return `${value.slice(0, match.start)}${replacement}${value.slice(match.end)}`;
+type Edit = Range & { text: string };
+
+function applyEdits(value: string, edits: Edit[], selection: Range) {
+  function map(offset: number) {
+    let delta = 0;
+    for (const { start, end, text } of edits) {
+      if (offset < start || (offset === start && start !== end)) break;
+      if (offset < end) return start + delta + text.length;
+      delta += text.length - (end - start);
+    }
+    return offset + delta;
   }
 
-  const matcher = new RegExp(query, "y");
-  matcher.lastIndex = match.start;
-  return value.replace(matcher, replacement);
+  const chunks = [];
+  let cursor = 0;
+  for (const { start, end, text } of edits) {
+    chunks.push(value.slice(cursor, start), text);
+    cursor = end;
+  }
+  chunks.push(value.slice(cursor));
+  return { value: chunks.join(""), start: map(selection.start), end: map(selection.end) };
 }
 
-export function cleanWhitespace(value: string): string {
-  const withoutLineEndingWhitespace = value
-    .split("\n")
-    .map((line) => line.replace(/[ \t]+$/g, ""))
-    .join("\n");
+export function replaceMatches(
+  value: string, query: string, replacement: string, regex: boolean,
+  matches: Range[], selection: Range,
+) {
+  // Sticky matching preserves lookbehind, captures and JS replacement references.
+  const matcher = regex && replacement.includes("$") ? new RegExp(query, "y") : null;
+  const edits = matches.map(({ start, end }) => {
+    let text = replacement;
+    if (matcher) {
+      matcher.lastIndex = start;
+      const updated = value.replace(matcher, replacement);
+      text = updated.slice(start, updated.length - (value.length - end));
+    }
+    return { start, end, text };
+  });
+  return applyEdits(value, edits, selection);
+}
 
-  return withoutLineEndingWhitespace
-    .replace(/^\n+|\n+$/g, "")
-    .replace(/\n{3,}/g, "\n\n");
+export function cleanWhitespace(value: string, selection: Range) {
+  let result = { value, ...selection };
+  for (const [pattern, text] of [[/[ \t]+$/gm, ""], [/^\n+|\n+$/g, ""], [/\n{3,}/g, "\n\n"]] as const) {
+    const edits = Array.from(result.value.matchAll(pattern), match => ({
+      start: match.index!, end: match.index! + match[0].length, text,
+    }));
+    result = applyEdits(result.value, edits, result);
+  }
+  return result;
 }

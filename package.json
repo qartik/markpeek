@@ -10,6 +10,8 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@fontsource-variable/source-sans-3": "^5.3.2",
+    "@fontsource/jetbrains-mono": "^5.3.1",
     "@types/turndown": "^5.0.6",
     "dompurify": "^3.5.0",
     "highlight.js": "^11.11.1",
