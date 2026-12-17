@@ -27,13 +27,7 @@ import {
   loadInitialDraft,
 } from "./share";
 import { saveDraft } from "./storage";
-import {
-  cleanWhitespace,
-  findNext,
-  replaceAll,
-  replaceMatch,
-  type FindMatch,
-} from "./find-replace";
+import { setupSearch } from "./search-panel";
 import { LocalTextManipulation, type FormatAction } from "./text-manipulation";
 import "./styles.css";
 import "highlight.js/styles/github.css";
@@ -48,10 +42,10 @@ Use the toolbar or type Markdown directly.
 
 > This quote uses the same Markdown marker the Discourse composer inserts.
 
-| Feature | Status |
-| --- | --- |
-| Split editor | Ready |
-| Live preview | Ready |
+| Feature      | Status |
+| ------------ | ------ |
+| Split editor | Ready  |
+| Live preview | Ready  |
 
 \`\`\`js
 console.log("Rendered with markdown-it");
@@ -94,7 +88,7 @@ export async function mountApp(
             <span class="markdown-previewer__title-icon" aria-hidden="true" data-header-icon="markdown"></span>
             markpeek
           </h1>
-          <p class="markdown-previewer__subtitle">A browser-first Markdown drafting desk with local drafts, live preview, smart paste, and explicit shareable URLs.</p>
+          <p class="markdown-previewer__subtitle">Markdown with live preview · Drafts saved locally</p>
         </div>
         <div class="markdown-previewer__header-actions">
           <p class="markdown-previewer__share-status" aria-live="polite" data-share-status></p>
@@ -116,7 +110,7 @@ export async function mountApp(
             <div class="markdown-previewer__toolbar" role="toolbar" aria-label="Formatting tools">
               <div class="markdown-previewer__toolbar-group" data-toolbar-group="formatting"></div>
               <div class="markdown-previewer__toolbar-group" aria-label="Text cleanup tools">
-                <button type="button" class="markdown-previewer__toolbar-button" data-find-replace-open aria-label="Find and replace" title="Find and replace (Mod+Option+F)">
+                <button type="button" class="markdown-previewer__toolbar-button" data-find-replace-open aria-label="Find and replace" title="Find and replace (Mod+F)">
                   <span data-pane-icon="find-replace"></span>
                 </button>
                 <button type="button" class="markdown-previewer__toolbar-button" data-cleanup-whitespace aria-label="Clean whitespace" title="Clean whitespace (Mod+Option+W)">
@@ -150,33 +144,24 @@ export async function mountApp(
             </div>
           </div>
           <section class="markdown-previewer__find-replace" data-find-replace hidden aria-label="Find and replace">
-            <div class="markdown-previewer__find-replace-fields">
-              <label>
-                <span>Find</span>
-                <input type="text" data-find-input aria-label="Find text" autocomplete="off" />
-              </label>
-              <label data-replace-controls>
-                <span>Replace</span>
-                <input type="text" data-replace-input aria-label="Replace with" autocomplete="off" />
-              </label>
+            <div class="search-row">
+              <input type="text" data-find-input aria-label="Find text" placeholder="Find" autocomplete="off" />
+              <label title="Use regular expression"><input type="checkbox" data-regex-toggle aria-label="Use regular expression" />.*</label>
+              <button type="button" data-find-prev aria-label="Previous match" title="Previous match (Shift+Enter)">↑</button>
+              <button type="button" data-find-next aria-label="Next match" title="Next match (Enter)">↓</button>
+              <button type="button" data-find-close aria-label="Close search" title="Close (Esc)">×</button>
             </div>
-            <div class="markdown-previewer__find-replace-actions">
-              <label class="markdown-previewer__find-replace-toggle">
-                <input type="checkbox" data-regex-toggle />
-                <span>Use regular expression</span>
-              </label>
-              <p data-find-status class="markdown-previewer__find-status" aria-live="polite"></p>
-              <button type="button" class="markdown-previewer__toolbar-button markdown-previewer__toolbar-button--text" data-find-next>Find next</button>
-              <button type="button" class="markdown-previewer__toolbar-button markdown-previewer__toolbar-button--text" data-replace-next data-replace-controls>Replace next</button>
-              <button type="button" class="markdown-previewer__toolbar-button markdown-previewer__toolbar-button--text" data-replace-all data-replace-controls>Replace all</button>
-              <button type="button" class="markdown-previewer__toolbar-button markdown-previewer__toolbar-button--text" data-find-close>Close</button>
+            <div class="search-row">
+              <input type="text" data-replace-input aria-label="Replace with" placeholder="Replace with" autocomplete="off" />
+              <button type="button" data-replace-next>Replace</button>
+              <button type="button" data-replace-all>Replace all</button>
             </div>
+            <p data-find-status class="markdown-previewer__find-status" aria-live="polite"></p>
           </section>
-          <textarea
-            class="markdown-previewer__editor"
-            aria-label="Markdown editor"
-            spellcheck="true"
-          ></textarea>
+          <div class="writing-area">
+            <div data-highlight aria-hidden="true"></div>
+            <textarea class="markdown-previewer__editor" aria-label="Markdown editor" spellcheck="true"></textarea>
+          </div>
         </section>
         <section class="markdown-previewer__pane" data-pane="preview" aria-labelledby="preview-heading">
           <div class="markdown-previewer__pane-header">
@@ -221,20 +206,21 @@ export async function mountApp(
   )!;
   const editor = doc.querySelector<HTMLTextAreaElement>(".markdown-previewer__editor")!;
   const preview = doc.querySelector<HTMLElement>(".markdown-previewer__preview")!;
-  const findReplacePanel = doc.querySelector<HTMLElement>("[data-find-replace]")!;
-  const findInput = doc.querySelector<HTMLInputElement>("[data-find-input]")!;
-  const replaceInput = doc.querySelector<HTMLInputElement>("[data-replace-input]")!;
-  const regexToggle = doc.querySelector<HTMLInputElement>("[data-regex-toggle]")!;
-  const findStatus = doc.querySelector<HTMLElement>("[data-find-status]")!;
   const shareButton = doc.querySelector<HTMLButtonElement>("[data-share-button]")!;
   const shareStatus = doc.querySelector<HTMLElement>("[data-share-status]")!;
   const textManipulation = new LocalTextManipulation(editor);
   const history = new EditorHistory(editor);
   let viewMode: ViewMode = "split";
   let hasUserEdited = false;
-  let currentMatch: FindMatch | null = null;
+  const { panel: findReplacePanel, close: closeFindReplace } = setupSearch(app, editor, history);
 
   renderToolbar(formattingToolbar);
+  const mac = /Mac|iPhone|iPad/.test(win.navigator.platform);
+  app.querySelectorAll<HTMLElement>('[title*="Mod+"]').forEach(button => {
+    button.title = mac
+      ? button.title.replace("Mod+Shift+", "⇧⌘").replace("Mod+", "⌘").replace("Shift+", "⇧").replace("Option+", "⌥")
+      : button.title.replace("Mod+", "Ctrl+").replace("Option+", "Alt+");
+  });
   renderHeaderLinks(doc);
   renderViewMode(app, viewMode);
 
@@ -246,7 +232,6 @@ export async function mountApp(
   attachPasteHandler(editor, textManipulation);
 
   editor.addEventListener("input", () => {
-    currentMatch = null;
     if (!hasUserEdited) {
       hasUserEdited = true;
     }
@@ -259,16 +244,6 @@ export async function mountApp(
   });
 
   editor.addEventListener("keydown", (event) => {
-    if (findReplaceKeyboardAction(event)) {
-      event.preventDefault();
-      if (event.code === "KeyW") {
-        applyWhitespaceCleanup();
-      } else {
-        openFindReplace(event.altKey);
-      }
-      return;
-    }
-
     const action = keyboardAction(event);
 
     if (!action) {
@@ -326,144 +301,8 @@ export async function mountApp(
     await shareDraft(editor.value, shareStatus, doc, win);
   });
 
-  doc.querySelector<HTMLButtonElement>("[data-find-replace-open]")!.addEventListener("click", () => {
-    openFindReplace(true);
-  });
-  doc.querySelector<HTMLButtonElement>("[data-cleanup-whitespace]")!.addEventListener("click", () => {
-    applyWhitespaceCleanup();
-  });
-  doc.querySelector<HTMLButtonElement>("[data-find-next]")!.addEventListener("click", () => {
-    findAndSelect();
-  });
-  doc.querySelector<HTMLButtonElement>("[data-replace-next]")!.addEventListener("click", () => {
-    replaceNextMatch();
-  });
-  doc.querySelector<HTMLButtonElement>("[data-replace-all]")!.addEventListener("click", () => {
-    replaceEveryMatch();
-  });
-  doc.querySelector<HTMLButtonElement>("[data-find-close]")!.addEventListener("click", closeFindReplace);
-  findInput.addEventListener("input", () => {
-    currentMatch = null;
-    clearFindStatus();
-  });
-  regexToggle.addEventListener("change", () => {
-    currentMatch = null;
-    clearFindStatus();
-  });
-
-  function openFindReplace(showReplacement: boolean): void {
-    const selected = editor.value.slice(editor.selectionStart, editor.selectionEnd);
-    if (selected) {
-      findInput.value = selected;
-    }
-    findReplacePanel.hidden = false;
-    findReplacePanel.querySelectorAll<HTMLElement>("[data-replace-controls]").forEach((element) => {
-      element.hidden = !showReplacement;
-    });
-    currentMatch = null;
-    clearFindStatus();
-    findInput.focus();
-    findInput.select();
-  }
-
-  function closeFindReplace(): void {
-    findReplacePanel.hidden = true;
-    currentMatch = null;
-    editor.focus({ preventScroll: true });
-  }
-
-  function findAndSelect(from = currentMatch
-      ? currentMatch.end + Number(currentMatch.start === currentMatch.end)
-      : editor.selectionEnd): FindMatch | null {
-    const result = findNext(editor.value, findInput.value, regexToggle.checked, from);
-    if (!result.ok) {
-      setFindStatus(result.error);
-      return null;
-    }
-    if (!result.match) {
-      setFindStatus(findInput.value ? "No matches found." : "Enter text to find.");
-      currentMatch = null;
-      return null;
-    }
-
-    currentMatch = result.match;
-    editor.setSelectionRange(result.match.start, result.match.end);
-    editor.focus({ preventScroll: true });
-    setFindStatus(result.match.wrapped ? "Wrapped to the first match." : "Match found.");
-    return result.match;
-  }
-
-  function replaceNextMatch(): void {
-    const match = currentMatch ?? findAndSelect();
-    if (!match) return;
-
-    const replacement = replaceMatch(
-      editor.value,
-      findInput.value,
-      replaceInput.value,
-      regexToggle.checked,
-      match,
-    );
-    const replacementLength = replacement.length - editor.value.length + match.end - match.start;
-    const replacementEnd = match.start + replacementLength;
-    applyEditorValue(replacement, replacementEnd, replacementEnd);
-    const nextMatch = findAndSelect(replacementEnd + Number(match.start === match.end));
-    editor.focus({ preventScroll: true });
-    setFindStatus(nextMatch
-      ? nextMatch.wrapped
-        ? "Replaced one match. Wrapped to the first match."
-        : "Replaced one match. Next match found."
-      : "Replaced one match. No matches remaining.");
-  }
-
-  function replaceEveryMatch(): void {
-    const result = replaceAll(
-      editor.value,
-      findInput.value,
-      replaceInput.value,
-      regexToggle.checked,
-    );
-    if (!result.ok) {
-      setFindStatus(result.error);
-      return;
-    }
-    if (result.count === 0) {
-      setFindStatus(findInput.value ? "No matches found." : "Enter text to find.");
-      return;
-    }
-
-    applyEditorValue(result.value, editor.selectionStart, editor.selectionEnd);
-    currentMatch = null;
-    setFindStatus(`Replaced ${result.count} match${result.count === 1 ? "" : "es"}.`);
-  }
-
-  function applyWhitespaceCleanup(): void {
-    const cleaned = cleanWhitespace(editor.value);
-    if (cleaned === editor.value) {
-      return;
-    }
-    applyEditorValue(
-      cleaned,
-      Math.min(editor.selectionStart, cleaned.length),
-      Math.min(editor.selectionEnd, cleaned.length),
-    );
-  }
-
-  function applyEditorValue(value: string, selectionStart: number, selectionEnd: number): void {
-    editor.value = value;
-    editor.setSelectionRange(selectionStart, selectionEnd);
-    editor.dispatchEvent(new Event("input", { bubbles: true }));
-  }
-
-  function setFindStatus(message: string): void {
-    findStatus.textContent = message;
-  }
-
-  function clearFindStatus(): void {
-    findStatus.textContent = "";
-  }
-
   function setViewMode(nextMode: ViewMode): void {
+    if (nextMode === "preview-zen" && !findReplacePanel.hidden) closeFindReplace();
     viewMode = nextMode;
     renderViewMode(app, viewMode);
   }
@@ -626,14 +465,6 @@ function keyboardAction(event: KeyboardEvent): string | null {
     default:
       return null;
   }
-}
-
-function findReplaceKeyboardAction(event: KeyboardEvent): boolean {
-  if ((!event.metaKey && !event.ctrlKey) || event.shiftKey) {
-    return false;
-  }
-
-  return event.code === "KeyF" || (event.altKey && event.code === "KeyW");
 }
 
 async function copyText(

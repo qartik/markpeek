@@ -3,34 +3,23 @@ function scrollRatio(element: HTMLElement): number {
   return scrollable <= 0 ? 0 : element.scrollTop / scrollable;
 }
 
-function applyScrollRatio(element: HTMLElement, ratio: number): void {
-  const scrollable = element.scrollHeight - element.clientHeight;
-  element.scrollTop = scrollable <= 0 ? 0 : ratio * scrollable;
-}
-
 export function syncScrolling(
   editor: HTMLTextAreaElement,
   preview: HTMLElement,
   shouldSync: () => boolean = () => true,
 ): void {
-  let syncing = false;
-
+  // Ignore the reciprocal scroll event even if it arrives in a later frame.
+  const applied = new WeakMap<HTMLElement, number>();
   function sync(source: HTMLElement, target: HTMLElement): void {
-    if (syncing || !shouldSync()) {
-      return;
-    }
+    const previous = applied.get(source);
+    applied.delete(source);
+    if (previous === source.scrollTop || !shouldSync()) return;
 
-    syncing = true;
-    window.requestAnimationFrame(() => {
-      applyScrollRatio(target, scrollRatio(source));
-      syncing = false;
-    });
+    const scrollable = Math.max(0, target.scrollHeight - target.clientHeight);
+    target.scrollTop = scrollRatio(source) * scrollable;
+    applied.set(target, target.scrollTop);
   }
 
-  editor.addEventListener("scroll", () => sync(editor, preview), {
-    passive: true,
-  });
-  preview.addEventListener("scroll", () => sync(preview, editor), {
-    passive: true,
-  });
+  editor.addEventListener("scroll", () => sync(editor, preview), { passive: true });
+  preview.addEventListener("scroll", () => sync(preview, editor), { passive: true });
 }

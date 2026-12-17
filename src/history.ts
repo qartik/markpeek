@@ -36,6 +36,11 @@ export class EditorHistory {
     this.redoStack = [];
   }
 
+  captureSelection(): void {
+    const last = this.undoStack.at(-1);
+    if (last?.value === this.textarea.value) Object.assign(last, this.snapshot());
+  }
+
   undo(): boolean {
     if (this.undoStack.length <= 1) {
       return false;
